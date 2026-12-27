@@ -70,14 +70,20 @@ def main():
 
     scale = float(vision.load()[0].logit_scale.exp())
     odd_text = vision.embed_texts(vision.ODD_PROMPTS)
+    season_text = {s: vision.embed_texts(p) for s, p in vision.SEASON_PROMPTS.items()}
+    season = dict(zip(vectors, vision.seasons(np.stack(list(vectors.values())), season_text)))
     for p in pins:
         if "pin:" + p["id"] not in vectors:
             continue
         chance = softmax(scale * vectors["pin:" + p["id"]][None] @ odd_text.T)[0]
         odd = float(chance[2:].sum())
         used = int(odd < 0.5 and p["board"] not in OFF_AT_FIRST)
-        db.execute("INSERT OR IGNORE INTO pins VALUES(?,?,?,?,?,?)",
-                   (p["id"], p["board"], p["image"], p["title"], used, odd))
+        db.execute("""INSERT INTO pins(id,board,image,title,used,odd,season) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET season=excluded.season""",
+                   (p["id"], p["board"], p["image"], p["title"], used, odd, season["pin:" + p["id"]]))
+
+        if not store.get_setting(db, "pins_confirmed", False):
+            db.execute("UPDATE pins SET odd=?, used=MIN(used, ?) WHERE id=?", (odd, int(odd < 0.5), p["id"]))
 
     kinds = list(vision.KIND_PROMPTS)
     kind_text = vision.embed_texts(list(vision.KIND_PROMPTS.values()))
@@ -91,11 +97,13 @@ def main():
                  if kind in ("top", "dress", "outerwear") and softmax(scale * v[None] @ t.T)[0, 0] > 0.8]
         if rules.all_polyester(i.get("composition")):
             flags.append("polyester")
-        db.execute("""INSERT INTO items VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
+        db.execute("""INSERT INTO items(key,shop,title,url,image,price,composition,kind,flags,season)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
             title=excluded.title, url=excluded.url, image=excluded.image, price=excluded.price,
-            composition=excluded.composition, kind=excluded.kind, flags=excluded.flags""",
+            composition=excluded.composition, kind=excluded.kind, flags=excluded.flags, season=excluded.season""",
                    (i["key"], i["shop"], i["title"], i["url"], i["image"], i.get("price", ""),
-                    i.get("composition", ""), kind, json.dumps(flags)))
+                    i.get("composition", ""), kind, json.dumps(flags),
+                    None if kind in ("bag", "accessory") else season[i["key"]]))
     db.commit()
     np.savez(store.DATA / "words.npz", words=np.array(vision.STYLE_WORDS),
              x=vision.embed_texts([f"clothes, {w}" for w in vision.STYLE_WORDS]))

@@ -43,3 +43,17 @@ def test_works_before_there_is_anything_to_learn_from():
     assert (model.score(x, x[:0], x[:0], []) == 0.5).all()
     assert model.fit(x[:3], [1, 1, 1]) is None
     assert model.score(x, x[:5], x[:0], []).argmax() < 5
+
+
+def test_loving_and_wearing_are_separate():
+    assert model.targets(["dream", "everyday", "no"], "love") == [0.9, 1.0, 0.0]
+    assert model.targets(["dream", "everyday", "no"], "wear") == [0.0, 1.0, 0.0]
+    assert model.targets(["dream", "everyday"], "dream") == [1.0, 0.0]
+
+
+def test_winter_pins_do_not_push_summer_clothes_down():
+    x, _ = people()
+    seasons = ["cold"] * 100 + ["warm"] * 100
+    guess = model.pin_guess(x, x[:20], seasons)
+    assert abs(guess[:100].mean() - guess[100:].mean()) < 0.01
+    assert model.pin_guess(x, x[:20])[:100].mean() > model.pin_guess(x, x[:20])[100:].mean()

@@ -1,7 +1,9 @@
 """The local app:  python app.py  ->  http://localhost:8017"""
 import json
 import random
+from collections import Counter
 from contextlib import asynccontextmanager
+from typing import Literal
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
@@ -31,7 +33,7 @@ app = FastAPI(lifespan=start)
 
 class Rating(BaseModel):
     key: str
-    value: float = Field(ge=0, le=1)
+    choice: Literal["everyday", "casual", "dream", "maybe", "no", "not_clothing"]
     note: str = Field("", max_length=2000)
 
 
@@ -55,19 +57,28 @@ def confirmed_pins():
 
 
 def rated():
-    r = [x for x in store.rows(db, "SELECT * FROM ratings ORDER BY at") if x["key"] in V]
-    return stack([x["key"] for x in r]), [x["value"] for x in r]
+    r = [x for x in store.rows(db, "SELECT * FROM ratings WHERE choice IS NOT NULL ORDER BY at")
+         if x["choice"] in model.CHOICES and x["key"] in V]
+    return stack([x["key"] for x in r]), [x["choice"] for x in r]
 
 
-def ranked(kind=""):
+def fits(item, kind, season):
+    """Bags and accessories have no season, so they fit every one."""
+    return (not kind or item["kind"] == kind) and (not season or item["season"] in (season, None))
+
+
+def ranked(kind="", season="", view="love"):
     items = [i for i in store.rows(db, "SELECT * FROM items WHERE key NOT IN (SELECT key FROM ratings)")
              if i["key"] in V]
-    s = model.score(stack([i["key"] for i in items]), stack(confirmed_pins()), *rated())
+    x, choices = rated()
+    pins = [] if view == "dream" else confirmed_pins()  # pins say what they love, not what they can't pull off
+    s = model.score(stack([i["key"] for i in items]), stack(pins), x, model.targets(choices, view),
+                    [i["season"] for i in items])
     for i, v in zip(items, s):
         i["flags"] = json.loads(i["flags"])
         # An avoided fabric is certain, mesh and writing are guesses from the photo, so they cost less.
         i["score"] = float(v) * (0.3 if "polyester" in i["flags"] else 0.6 if i["flags"] else 1)
-    return sorted((i for i in items if not kind or i["kind"] == kind), key=lambda i: -i["score"])
+    return sorted((i for i in items if fits(i, kind, season)), key=lambda i: -i["score"])
 
 
 @app.get("/")
@@ -84,23 +95,32 @@ def image(key: str):
 
 
 @app.get("/api/next")
-def next_card(kind: str = "", skip: str = ""):
-    """A third best guesses, a third the ones it is least sure of, a third at random."""
-    left = [i for i in ranked(kind) if i["key"] != skip]
+def next_card(kind: str = "", season: str = ""):
+    """A third best guesses, a third the ones it is least sure of, a third at random.
+
+    Without a season chosen, it asks about the season rated least so far.
+    """
+    left = ranked(kind, season)
     count = db.execute("SELECT COUNT(*) FROM ratings").fetchone()[0]
     if not left:
         return {"item": None, "count": count}
+    total = len(left)
+    if not season:
+        done = Counter(r["season"] for r in store.rows(db, "SELECT season FROM ratings JOIN items USING(key)"))
+        rarest = min({i["season"] for i in left}, key=lambda s: (done[s], str(s)))
+        left = [i for i in left if i["season"] == rarest]
     turn = count % 3
     pick = left[0] if turn == 0 else min(left, key=lambda i: abs(i["score"] - 0.5)) if turn == 1 \
         else random.choice(left)
-    return {"item": pick, "count": count, "left": len(left)}
+    return {"item": pick, "count": count, "left": total}
 
 
 @app.post("/api/rate")
 def rate(r: Rating):
     if not db.execute("SELECT 1 FROM items WHERE key=?", (r.key,)).fetchone():
         raise HTTPException(404)
-    db.execute("INSERT OR REPLACE INTO ratings(key,value,note) VALUES(?,?,?)", (r.key, r.value, r.note.strip()))
+    db.execute("INSERT OR REPLACE INTO ratings(key,value,choice,note) VALUES(?,?,?,?)",
+               (r.key, model.CHOICES.get(r.choice, (None,))[0], r.choice, r.note.strip()))
     db.commit()
     return {"ok": True}
 
@@ -115,12 +135,20 @@ def undo(k: Key):
 @app.get("/api/pins")
 def pins():
     return {"confirmed": store.get_setting(db, "pins_confirmed", False),
-            "pins": store.rows(db, "SELECT id,board,title,used,odd FROM pins ORDER BY board DESC, odd DESC")}
+            "pins": store.rows(db, "SELECT id,board,title,used,odd,season FROM pins WHERE rejected IS NULL ORDER BY board DESC, odd DESC")}
 
 
 @app.post("/api/pins")
 def use_pins(p: PinUse):
     db.executemany("UPDATE pins SET used=? WHERE id=?", [(int(p.used), i) for i in p.ids])
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/pins/reject")
+def reject_pin(k: Key):
+    """Not clothing at all: gone from the page, and never counted as a dislike."""
+    db.execute("UPDATE pins SET used=0, rejected='1' WHERE id=?", (k.key,))
     db.commit()
     return {"ok": True}
 
@@ -132,18 +160,24 @@ def confirm():
 
 
 @app.get("/api/finds")
-def finds(kind: str = ""):
-    return [i for i in ranked(kind) if "polyester" not in i["flags"]][:40]
+def finds(kind: str = "", season: str = "", view: Literal["wear", "dream"] = "wear"):
+    if view == "dream" and "dream" not in rated()[1]:
+        return []
+    return [i for i in ranked(kind, season, view) if "polyester" not in i["flags"]][:40]
 
 
 @app.get("/api/taste")
 def taste():
-    x, y = rated()
+    x, choices = rated()
+    y = model.targets(choices, "love")
     words = model.style_words(x, y, WORDS[1], WORDS[0]) if WORDS and len(y) else None
-    return {"yes": y.count(1), "kind_of": y.count(0.5), "no": y.count(0), "words": words,
+    return {"choices": Counter(choices), "words": words,
             "held_out": model.held_out(x, y) if len(y) else None,
             "pins": len(confirmed_pins()),
-            "notes": store.rows(db, """SELECT r.key, r.value, r.note, i.title FROM ratings r JOIN items i USING(key)
+            "seasons": {t: {r["season"]: r["n"] for r in store.rows(db, q)} for t, q in {
+                "pins": "SELECT season, COUNT(*) n FROM pins WHERE used=1 GROUP BY season",
+                "clothes": "SELECT season, COUNT(*) n FROM items WHERE season IS NOT NULL GROUP BY season"}.items()},
+            "notes": store.rows(db, """SELECT r.key, r.choice, r.note, i.title FROM ratings r JOIN items i USING(key)
                                        WHERE r.note<>'' ORDER BY r.at DESC""")}
 
 

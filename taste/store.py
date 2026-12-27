@@ -16,12 +16,19 @@ CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT);
 """
 
 
+ADDED = [("pins", "season"), ("items", "season"), ("ratings", "choice"), ("pins", "rejected")]  # columns newer than the first version
+
+
 def connect(path=None):
     path = Path(path or DATA / "taste.db")
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    for table, column in ADDED:
+        if column not in [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    db.commit()
     return db
 
 
