@@ -104,6 +104,10 @@ def main():
                    (i["key"], i["shop"], i["title"], i["url"], i["image"], i.get("price", ""),
                     i.get("composition", ""), kind, json.dumps(flags),
                     None if kind in ("bag", "accessory") else season[i["key"]]))
+    known = [(r["key"], r["kind"]) for r in store.rows(db, "SELECT key, kind FROM items") if r["key"] in vectors]
+    if known:
+        ranks = vision.special(np.stack([vectors[k] for k, _ in known]), [kind for _, kind in known])
+        db.executemany("UPDATE items SET special=? WHERE key=?", [(float(s), k) for s, (k, _) in zip(ranks, known)])
     db.commit()
     np.savez(store.DATA / "words.npz", words=np.array(vision.STYLE_WORDS),
              x=vision.embed_texts([f"clothes, {w}" for w in vision.STYLE_WORDS]))

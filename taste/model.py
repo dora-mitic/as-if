@@ -6,24 +6,13 @@ Pinterest photos from product photos. They give a starting guess, which fades as
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-# Loving something and wearing it are different questions, so each answer counts once for either.
-#                 love  wear
-CHOICES = {
-    "everyday": (1.0, 1.0),
-    "casual":   (0.8, 0.9),
-    "dream":    (0.9, 0.0),
-    "maybe":    (0.3, 0.2),
-    "no":       (0.0, 0.0),
-}
+# What they would think in a shop, and how much of an "ooh" it is. Walking past it is a no.
+CHOICES = {"home": 1.0, "try": 0.8, "dream": 0.9, "pass": 0.0, "no": 0.0}
+LOVED = ("home", "try", "dream")
 
 
-def targets(choices, view):
-    if view == "dream":
-        return [float(c == "dream") for c in choices]
-    return [CHOICES[c][view == "wear"] for c in choices]
-
-
-FADE = 30  # after this many swipes, the swipes and the pins count equally
+FADE = 30        # after this many swipes, the swipes and the pins count equally
+PINS_KEEP = 0.4  # the pins never count less than this: they are the clearest "ooh" there is
 
 
 def pin_guess(items, pins, seasons=None, k=5):
@@ -64,8 +53,18 @@ def score(items, pins, rated_x, rated_y, seasons=None):
     if model is None or len(items) == 0:
         return guess
     learned = model.predict_proba(items)[:, 1]
-    weight = 1.0 if len(pins) == 0 else len(rated_y) / (len(rated_y) + FADE)
+    weight = 1.0 if len(pins) == 0 else min(1 - PINS_KEEP, len(rated_y) / (len(rated_y) + FADE))
     return weight * learned + (1 - weight) * guess
+
+
+def occasion(items, rated_x, choices, fancy, wanted):
+    """Among the things they love: is this one for every day, for feeling fancy, or beyond them?"""
+    kinds = ["dream" if c == "dream" else "fancy" if f else "everyday" for c, f in zip(choices, fancy)]
+    loved = [i for i, c in enumerate(choices) if c in LOVED]
+    if not loved:
+        return np.full(len(items), 0.5)
+    model = fit(rated_x[loved], [float(kinds[i] == wanted) for i in loved])
+    return np.full(len(items), 0.5) if model is None else model.predict_proba(items)[:, 1]
 
 
 def held_out(x, y, folds=5):

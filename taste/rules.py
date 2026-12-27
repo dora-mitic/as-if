@@ -13,6 +13,14 @@ def kind_from_listing(listing):
     return next((kind for word, kind in KINDS.items() if word in text), None)
 
 
+BASIC = re.compile(r"\b(t-shirt|vest top|leggings|basic|tank top|socks|tights|balaclava)\b", re.I)
+
+
+def is_plain(title, special):
+    """The plainer half of each kind is never recommended, however well it fits. Neither are basics by name."""
+    return special < 0.5 or bool(BASIC.search(title or ""))
+
+
 def outer_part(composition):
     """Linings are often polyester even in good clothes, so they do not count."""
     parts = [p for p in re.split(r";|\n", composition or "") if p.strip()]

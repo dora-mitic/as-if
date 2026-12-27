@@ -45,10 +45,18 @@ def test_works_before_there_is_anything_to_learn_from():
     assert model.score(x, x[:5], x[:0], []).argmax() < 5
 
 
-def test_loving_and_wearing_are_separate():
-    assert model.targets(["dream", "everyday", "no"], "love") == [0.9, 1.0, 0.0]
-    assert model.targets(["dream", "everyday", "no"], "wear") == [0.0, 1.0, 0.0]
-    assert model.targets(["dream", "everyday"], "dream") == [1.0, 0.0]
+def test_walking_past_is_a_no_and_plain_is_never_recommended():
+    assert model.CHOICES["pass"] == model.CHOICES["no"] == 0
+    assert rules.is_plain("Fitted T-shirt", 0.99)
+    assert rules.is_plain("Straight trousers", 0.2)
+    assert not rules.is_plain("Sequined midi skirt", 0.9)
+
+
+def test_occasion_splits_what_they_love():
+    x, y = people()
+    s = model.occasion(x[100:], x[:100], ["home"] * 100, y[:100] == 1, "fancy")
+    assert s[y[100:] == 1].mean() > s[y[100:] == 0].mean() + 0.2
+    assert (model.occasion(x, x[:0], [], [], "fancy") == 0.5).all()
 
 
 def test_winter_pins_do_not_push_summer_clothes_down():

@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from taste import ingest, model, store
+from taste import ingest, model, rules, store
 
 ROOT = store.DATA.parent
 db = store.connect()
@@ -33,7 +33,8 @@ app = FastAPI(lifespan=start)
 
 class Rating(BaseModel):
     key: str
-    choice: Literal["everyday", "casual", "dream", "maybe", "no", "not_clothing"]
+    choice: Literal["home", "try", "dream", "pass", "no", "not_clothing"]
+    fancy: bool = False
     note: str = Field("", max_length=2000)
 
 
@@ -59,7 +60,7 @@ def confirmed_pins():
 def rated():
     r = [x for x in store.rows(db, "SELECT * FROM ratings WHERE choice IS NOT NULL ORDER BY at")
          if x["choice"] in model.CHOICES and x["key"] in V]
-    return stack([x["key"] for x in r]), [x["choice"] for x in r]
+    return stack([x["key"] for x in r]), [x["choice"] for x in r], [x["fancy"] == "1" for x in r]
 
 
 def fits(item, kind, season):
@@ -67,17 +68,22 @@ def fits(item, kind, season):
     return (not kind or item["kind"] == kind) and (not season or item["season"] in (season, None))
 
 
-def ranked(kind="", season="", view="love"):
-    items = [i for i in store.rows(db, "SELECT * FROM items WHERE key NOT IN (SELECT key FROM ratings)")
-             if i["key"] in V]
-    x, choices = rated()
-    pins = [] if view == "dream" else confirmed_pins()  # pins say what they love, not what they can't pull off
-    s = model.score(stack([i["key"] for i in items]), stack(pins), x, model.targets(choices, view),
+def ranked(kind="", season="", occasion=""):
+    """Unrated pieces that are not plain, best first."""
+    items = [i for i in store.rows(db, """SELECT items.* FROM items LEFT JOIN ratings USING(key)
+                                          WHERE choice IS NULL""")
+             if i["key"] in V and not rules.is_plain(i["title"], i["special"] or 0)]
+    x, choices, fancy = rated()
+    vectors = stack([i["key"] for i in items])
+    s = model.score(vectors, stack(confirmed_pins()), x, [model.CHOICES[c] for c in choices],
                     [i["season"] for i in items])
+    if occasion:
+        s = s * model.occasion(vectors, x, choices, fancy, occasion)
     for i, v in zip(items, s):
         i["flags"] = json.loads(i["flags"])
         # An avoided fabric is certain, mesh and writing are guesses from the photo, so they cost less.
-        i["score"] = float(v) * (0.3 if "polyester" in i["flags"] else 0.6 if i["flags"] else 1)
+        i["score"] = (0.75 * float(v) + 0.25 * i["special"]) * (
+            0.3 if "polyester" in i["flags"] else 0.6 if i["flags"] else 1)
     return sorted((i for i in items if fits(i, kind, season)), key=lambda i: -i["score"])
 
 
@@ -101,10 +107,13 @@ def next_card(kind: str = "", season: str = ""):
     Without a season chosen, it asks about the season rated least so far.
     """
     left = ranked(kind, season)
-    count = db.execute("SELECT COUNT(*) FROM ratings").fetchone()[0]
+    count = db.execute("SELECT COUNT(*) FROM ratings WHERE choice IS NOT NULL").fetchone()[0]
     if not left:
         return {"item": None, "count": count}
     total = len(left)
+    again = {r["key"] for r in store.rows(db, "SELECT key FROM ratings WHERE choice IS NULL")}
+    if first := [i for i in left if i["key"] in again]:
+        return {"item": first[0], "count": count, "left": total}
     if not season:
         done = Counter(r["season"] for r in store.rows(db, "SELECT season FROM ratings JOIN items USING(key)"))
         rarest = min({i["season"] for i in left}, key=lambda s: (done[s], str(s)))
@@ -119,8 +128,8 @@ def next_card(kind: str = "", season: str = ""):
 def rate(r: Rating):
     if not db.execute("SELECT 1 FROM items WHERE key=?", (r.key,)).fetchone():
         raise HTTPException(404)
-    db.execute("INSERT OR REPLACE INTO ratings(key,value,choice,note) VALUES(?,?,?,?)",
-               (r.key, model.CHOICES.get(r.choice, (None,))[0], r.choice, r.note.strip()))
+    db.execute("INSERT OR REPLACE INTO ratings(key,value,choice,fancy,note) VALUES(?,?,?,?,?)",
+               (r.key, model.CHOICES.get(r.choice), r.choice, "1" if r.fancy else None, r.note.strip()))
     db.commit()
     return {"ok": True}
 
@@ -160,16 +169,17 @@ def confirm():
 
 
 @app.get("/api/finds")
-def finds(kind: str = "", season: str = "", view: Literal["wear", "dream"] = "wear"):
-    if view == "dream" and "dream" not in rated()[1]:
+def finds(kind: str = "", season: str = "", occasion: Literal["", "everyday", "fancy", "dream"] = ""):
+    _, choices, fancy = rated()
+    if occasion == "dream" and "dream" not in choices or occasion == "fancy" and not any(fancy):
         return []
-    return [i for i in ranked(kind, season, view) if "polyester" not in i["flags"]][:40]
+    return [i for i in ranked(kind, season, occasion) if "polyester" not in i["flags"]][:24]
 
 
 @app.get("/api/taste")
 def taste():
-    x, choices = rated()
-    y = model.targets(choices, "love")
+    x, choices, _ = rated()
+    y = [model.CHOICES[c] for c in choices]
     words = model.style_words(x, y, WORDS[1], WORDS[0]) if WORDS and len(y) else None
     return {"choices": Counter(choices), "words": words,
             "held_out": model.held_out(x, y) if len(y) else None,

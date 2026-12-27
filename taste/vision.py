@@ -10,6 +10,11 @@ KIND_PROMPTS = {
     "outerwear": "a coat or jacket", "shoes": "a pair of shoes or boots", "bag": "a handbag",
     "accessory": "jewellery, a belt, a scarf or a hat",
 }
+NOUNS = {"top": "top", "bottom": "trousers or skirt", "dress": "dress", "outerwear": "jacket or coat",
+         "shoes": "shoes", "bag": "bag", "accessory": "accessory"}
+SPECIAL = ["a unique statement {} with unusual details", "a chic designer {} worth saving on a moodboard",
+           "a fun vintage {} with character"]
+PLAIN = ["a plain basic {}", "a simple everyday {} without any details", "a boring ordinary {}"]
 SEASON_PROMPTS = {
     "warm": ["light summer clothes for hot weather", "a sleeveless top, shorts or a sundress", "open sandals"],
     "between": ["light layers for spring or autumn", "a long-sleeved top, jeans or a light jacket",
@@ -44,6 +49,18 @@ def load():
 
 def unit(x):
     return x / np.clip(np.linalg.norm(x, axis=-1, keepdims=True), 1e-9, None)
+
+
+def special(vectors, kinds):
+    """0 for the plainest piece of its kind in the shop, 1 for the most unusual one."""
+    kinds, out = np.asarray(kinds), np.full(len(vectors), 0.5)
+    for kind in set(kinds.tolist()):
+        here = kinds == kind
+        words = [embed_texts([p.format(NOUNS[kind]) for p in side]).mean(axis=0) for side in (SPECIAL, PLAIN)]
+        match = vectors[here] @ (words[0] - words[1])
+        if here.sum() > 1:
+            out[here] = match.argsort().argsort() / (here.sum() - 1)
+    return out
 
 
 def seasons(vectors, prompts):

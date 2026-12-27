@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT);
 """
 
 
-ADDED = [("pins", "season"), ("items", "season"), ("ratings", "choice"), ("pins", "rejected")]  # columns newer than the first version
+ADDED = [("pins", "season"), ("items", "season"), ("ratings", "choice"), ("pins", "rejected"), ("items", "special"), ("ratings", "fancy")]  # columns newer than the first version
 
 
 def connect(path=None):
@@ -27,9 +27,19 @@ def connect(path=None):
     db.executescript(SCHEMA)
     for table, column in ADDED:
         if column not in [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]:
-            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {'REAL' if column == 'special' else 'TEXT'}")
+    reword(db)
     db.commit()
     return db
+
+
+def reword(db):
+    """Answers from the first version. "Casual" and "every day" turned out to be one answer, and nobody can
+    tell which of them only meant "eh, I could wear it", so those are asked again."""
+    if get_setting(db, "answers_version", 1) < 2:
+        db.execute("UPDATE ratings SET choice=NULL WHERE choice IN ('casual', 'everyday')")
+        db.execute("UPDATE ratings SET choice='pass' WHERE choice='maybe'")
+        set_setting(db, "answers_version", 2)
 
 
 def rows(db, sql, *args):
