@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>As If</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fffbea,#1c1a12);--card:light-dark(#fff,#29261a);--ink:light-dark(#22251f,#ecebe4);--soft:light-dark(#62675c,#a5aa9d);--line:light-dark(#e3dab4,#4a4431);--yes:light-dark(#2f6b46,#7fc299);--no:light-dark(#a3342b,#ea8f85)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}h2{font-size:22px;margin:0 0 8px}h3{font-size:16px;margin:24px 0 8px}
+button,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 16px}
+button{cursor:pointer}button:hover{border-color:var(--ink)}:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+nav{display:flex;gap:4px}nav button{border-color:transparent;background:none}nav [aria-current]{background:var(--ink);color:var(--bg)}
+main{max-width:1200px;margin:auto;padding:24px}p{margin:0 0 12px;max-width:68ch}.soft{color:var(--soft)}
+#swipe{max-width:420px;margin:auto}
+#card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;touch-action:pan-y;user-select:none;cursor:grab}
+#card img{display:block;width:100%;height:min(54vh,520px);object-fit:contain;background:#fff}#card div{padding:12px 16px}
+.row{display:flex;gap:8px;margin:12px 0;align-items:center}.row>*{flex:1}
+.yes{color:var(--yes);font-weight:600}.no{color:var(--no);font-weight:600}
+textarea{width:100%;height:64px;resize:vertical}a{color:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.pin{padding:0;overflow:hidden;position:relative;border-width:2px}.pin img{display:block;width:100%;height:180px;object-fit:cover}
+.pin span{display:block;padding:4px;font-size:14px}.pin[aria-pressed=true]{border-color:var(--yes)}.pin[aria-pressed=false] img{opacity:.35;filter:grayscale(1)}
+.find{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;text-decoration:none}.find img{display:block;width:100%;height:220px;object-fit:contain;background:#fff}.find p{padding:8px 12px;margin:0;font-size:14px}
+.bar{position:sticky;top:0;background:var(--bg);padding:12px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:1}
+header{color:#1d1b14;border-bottom:3px solid #1d1b14;background:repeating-linear-gradient(0deg,#1d1b1433 0 2px,#0000 2px 14px,#fff6 14px 26px,#0000 26px 40px),repeating-linear-gradient(90deg,#1d1b1433 0 2px,#0000 2px 14px,#fff6 14px 26px,#0000 26px 40px),#f5cf3d}
+header h1{font:italic 700 30px/1 Georgia,serif;background:#fffbea;padding:6px 14px;border-radius:8px}
+header nav,header #kindbox{background:#fffbea;border-radius:8px;padding:4px}header nav button{padding:4px 12px}header nav [aria-current]{background:#1d1b14;color:#fffbea}header #kindbox{padding:4px 12px}header select{background:#fff;color:#1d1b14;padding:4px 8px;border-color:#b9ab72}
+</style></head><body>
+<header><h1>As If</h1><nav><button data-t="pins">Pins</button><button data-t="swipe">Swipe</button><button data-t="finds">Finds</button><button data-t="taste">My taste</button></nav>
+<label id="kindbox">Show <select id="kind"><option value="">everything</option><option value="top">tops</option><option value="bottom">bottoms</option><option value="dress">dresses</option><option value="outerwear">coats and jackets</option><option value="shoes">shoes</option><option value="bag">bags</option><option value="accessory">accessories</option></select></label></header>
+<main>
+<section id="pins" hidden><h2>Which pins are really your style?</h2><p>Click a pin to switch it on or off. Faded pins are ignored. The ones that look like drawings, toys, games or costumes come first on each board.</p><div id="boards"></div></section>
+<section id="swipe" hidden><div id="card"><img id="photo" alt="" draggable="false"><div><b id="title"></b><br><span id="facts" class="soft"></span></div></div>
+<div class="row"><button class="no" data-v="0">← No</button><button data-v="0.5">↑ Kind of</button><button class="yes" data-v="1">Yes →</button></div>
+<label>Note, only if you know why<textarea id="note"></textarea></label>
+<div class="row"><button id="undo" disabled>Undo</button><a id="open" target="_blank" rel="noreferrer">See it in the shop</a></div><p id="count" class="soft"></p></section>
+<section id="finds" hidden><h2>Best matches you haven't rated</h2><p class="soft">100% polyester is left out whenever the fabric is known.</p><div class="grid" id="findgrid"></div></section>
+<section id="taste" hidden></section>
+</main>
+<script>
+const $=s=>document.querySelector(s),el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e}
+const get=u=>fetch(u).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}),post=(u,b={})=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>{if(!r.ok)throw Error(r.status)})
+const pic=k=>'/image/'+encodeURIComponent(k),FLAG={polyester:'100% polyester',mesh:'maybe mesh',text:'maybe has writing'}
+let tab,item,last,busy
+const facts=i=>[i.shop,i.price,i.composition||'fabric unknown',...i.flags.map(f=>FLAG[f])].filter(Boolean).join(' · ')
+async function show(t){tab=t;document.querySelectorAll('nav button').forEach(b=>b.dataset.t===t?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==t);$('#kindbox').hidden=!['swipe','finds'].includes(t);await({pins,swipe:next,finds,taste})[t]()}
+async function next(){const r=await get('/api/next?kind='+$('#kind').value);item=r.item;$('#card').hidden=!item;$('#note').value='';$('#card').style.transform='';$('#count').textContent=item?`${r.count} rated, ${r.left} to go`:'Nothing left to rate here.';if(!item)return;$('#photo').src=pic(item.key);$('#photo').alt=item.title;$('#title').textContent=item.title;$('#facts').textContent=facts(item);$('#open').href=item.url}
+async function rate(v){if(!item||busy)return;busy=true;try{await post('/api/rate',{key:item.key,value:v,note:$('#note').value});last=item.key;$('#undo').disabled=false;await next()}finally{busy=false}}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>rate(+b.dataset.v))
+$('#undo').onclick=async()=>{await post('/api/undo',{key:last});$('#undo').disabled=true;await next()}
+addEventListener('keydown',e=>{if(tab!=='swipe'||/TEXTAREA|SELECT/.test(e.target.tagName))return;const v={ArrowLeft:0,ArrowUp:.5,ArrowRight:1}[e.key];if(v!==undefined){e.preventDefault();rate(v)}})
+{let x=null;const c=$('#card');c.onpointerdown=e=>{x=e.clientX;c.setPointerCapture(e.pointerId)};c.onpointermove=e=>{if(x!==null)c.style.transform=`translateX(${e.clientX-x}px) rotate(${(e.clientX-x)/30}deg)`};c.onpointerup=e=>{const d=e.clientX-x;x=null;if(Math.abs(d)>110)rate(d>0?1:0);else c.style.transform=''};c.onpointercancel=()=>{x=null;c.style.transform=''}}
+async function pins(){const r=await get('/api/pins'),box=$('#boards');box.replaceChildren();for(const b of [...new Set(r.pins.map(p=>p.board))]){const ps=r.pins.filter(p=>p.board===b),n=el('b'),g=el('div',{className:'grid'}),cards=[];const count=()=>n.textContent=`${b}: ${ps.filter(p=>p.used).length} of ${ps.length} on`
+const set=async(list,on)=>{await post('/api/pins',{ids:list.map(p=>p.id),used:on});list.forEach(p=>p.used=+on);cards.forEach(f=>f());count()}
+for(const p of ps){const s=el('span'),c=el('button',{className:'pin'},el('img',{src:pic('pin:'+p.id),loading:'lazy',alt:p.title||'pin'}),s);const f=()=>{c.setAttribute('aria-pressed',!!p.used);s.textContent=p.used?'on':'off'};c.onclick=()=>set([p],!p.used);cards.push(f);f();g.append(c)}
+const ok=el('button',{className:'yes',textContent:r.confirmed?'Selection in use, start swiping':'Use this selection'});ok.onclick=async()=>{await post('/api/pins/confirm');show('swipe')}
+box.append(el('div',{className:'bar'},n,el('button',{textContent:'All on',onclick:()=>set(ps,true)}),el('button',{textContent:'All off',onclick:()=>set(ps,false)}),ok),g);count()}}
+async function finds(){const r=await get('/api/finds?kind='+$('#kind').value);$('#findgrid').replaceChildren(...r.map(i=>el('a',{className:'find',href:i.url,target:'_blank',rel:'noreferrer'},el('img',{src:pic(i.key),loading:'lazy',alt:''}),el('p',{},el('b',{textContent:i.title}),el('br'),facts(i)))))}
+async function taste(){const r=await get('/api/taste'),s=$('#taste');s.replaceChildren(el('h2',{textContent:'What it has learned so far'}),el('p',{textContent:`${r.yes} yes, ${r.kind_of} kind of, ${r.no} no, and ${r.pins} pins in use.`}));if(r.words)s.append(el('h3',{textContent:'You seem to say yes more to'}),el('p',{textContent:r.words.more.join(', ')||'nothing clear yet'}),el('h3',{textContent:'You seem to say no more to'}),el('p',{textContent:r.words.less.join(', ')||'nothing clear yet'}),el('p',{className:'soft',textContent:'These are hints read from the photos, so some will be wrong.'}));else s.append(el('p',{textContent:'It needs at least 5 yes and 5 no answers before it can describe your style.'}))
+if(r.held_out!==null)s.append(el('h3',{textContent:'How good is it?'}),el('p',{textContent:`On swipes it had not seen, it put the item you liked above the one you didn't ${Math.round(r.held_out*100)}% of the time. Guessing gives 50%.`}))
+if(r.notes.length)s.append(el('h3',{textContent:'Your notes'}),...r.notes.map(n=>el('p',{textContent:`${n.title} (${n.value===1?'yes':n.value===0?'no':'kind of'}): ${n.note}`})))}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));$('#kind').onchange=()=>show(tab)
+get('/api/pins').then(r=>show(r.confirmed||!r.pins.length?'swipe':'pins'))
+</script></body></html>
