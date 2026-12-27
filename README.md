@@ -16,6 +16,32 @@ Every new season brings thousands of new clothes, and the few pieces I would lov
 
 Clothes made of 100% polyester are left out of the finds when the fabric is known. Possible mesh and printed writing are guessed from the photo and only lower the score.
 
+## The model
+
+There are two parts: a large model that already knows what clothes look like, and a small one that learns only my taste.
+
+**Embeddings.** [Marqo-FashionSigLIP](https://huggingface.co/Marqo/marqo-fashionSigLIP) turns each photo into an embedding, a vector of 768 numbers that describes what the item looks like. Similar clothes get vectors that point in similar directions, so cosine similarity tells how alike two items are. This model is used as it is, it is not trained further here.
+
+The same model also turns words into vectors in the same space. That is how the app compares a photo with descriptions such as "warm winter clothes" or "lace" without any labelled examples. These are guesses, and some are wrong.
+
+**Learning from the answers.** Logistic regression looks for the direction in that space which separates what I like from what I don't, and gives every new item a score from 0 to 1. It is small enough to learn from a few dozen answers and to retrain after each one, on an ordinary processor.
+
+Each answer counts partly as a yes and partly as a no, and loving something is learned separately from wearing it:
+
+| Answer | Love | Wear |
+|---|---|---|
+| I could wear this every day | 1.0 | 1.0 |
+| On a casual day | 0.8 | 0.9 |
+| I love it, but I couldn't pull it off | 0.9 | 0.0 |
+| Probably not, but I could be seen in it | 0.3 | 0.2 |
+| Absolutely not | 0.0 | 0.0 |
+
+I chose these numbers by hand. "This isn't clothing" is left out of the learning completely.
+
+**The starting guess.** Before there are any answers, an item scores higher the closer it is to its 5 nearest confirmed pins, compared only with items for the same weather. After *n* answers the learned score has a weight of *n* / (*n* + 30), so at 30 answers the pins and the answers count equally. Pins are never mixed in as training examples, because the model would then learn to tell Pinterest photos from shop photos.
+
+**Checking it.** With 5-fold cross-validation, the app measures how often an item I liked scores above one I didn't, on answers the model has not seen (ROC AUC). Guessing gives 50%.
+
 ## Run it
 
 Needs Python 3.12. No graphics card needed.
